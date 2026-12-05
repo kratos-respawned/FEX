@@ -258,6 +258,42 @@ public:
 
   fextl::vector<LoadedSection> Sections;
 
+  // A Go program has a PT_NOTE with a note named "Go" of type 4, its build ID.
+  static bool IsGoProgram(const ELFParser& Elf) {
+    for (const auto& Header : Elf.phdrs) {
+      if (Header.p_type != PT_NOTE || Header.p_filesz > 4096) {
+        continue;
+      }
+      fextl::vector<char> Notes(Header.p_filesz);
+      if (pread(Elf.fd, Notes.data(), Notes.size(), Header.p_offset) != static_cast<ssize_t>(Notes.size())) {
+        continue;
+      }
+      for (size_t Offset = 0; Offset + 3 * sizeof(uint32_t) <= Notes.size();) {
+        uint32_t Note[3];
+        memcpy(Note, &Notes[Offset], sizeof(Note));
+        const auto [NameSize, DescSize, Type] = Note;
+        const size_t Name = Offset + sizeof(Note);
+        if (NameSize == 4 && Type == 4 && Name + NameSize <= Notes.size() && memcmp(&Notes[Name], "Go\0\0", 4) == 0) {
+          return true;
+        }
+        Offset = Name + FEXCore::AlignUp(NameSize, 4) + FEXCore::AlignUp(DescSize, 4);
+      }
+    }
+    return false;
+  }
+
+  // Go preempts a busy goroutine with a signal whose handler rewrites the interrupted context, and under
+  // FEX that context comes back corrupted. Go ran without these signals before 1.14.
+  static void TurnOffGoAsyncPreemption(fextl::vector<fextl::string>& Environment) {
+    for (auto& Variable : Environment) {
+      if (Variable.starts_with("GODEBUG=")) {
+        Variable += Variable.size() > strlen("GODEBUG=") ? ",asyncpreemptoff=1" : "asyncpreemptoff=1";
+        return;
+      }
+    }
+    Environment.emplace_back("GODEBUG=asyncpreemptoff=1");
+  }
+
   ELFCodeLoader(const fextl::string& Filename, int ProgramFDFromEnv, const fextl::string& RootFS, const fextl::vector<fextl::string>& args,
                 const fextl::vector<fextl::string>& ParsedArgs, char** const envp = nullptr,
                 FEXCore::Config::Value<FEXCore::Config::StringArrayType>* AdditionalEnvp = nullptr, bool SkipInterpreter = false) {
@@ -337,6 +373,10 @@ public:
     if (AdditionalEnvp) {
       const auto& EnvpList = AdditionalEnvp->All();
       EnvironmentVariables.insert(EnvironmentVariables.end(), EnvpList.begin(), EnvpList.end());
+    }
+
+    if (IsGoProgram(MainElf)) {
+      TurnOffGoAsyncPreemption(EnvironmentVariables);
     }
 
     if (InjectLibSegFault()) {
