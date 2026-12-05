@@ -446,10 +446,8 @@ int main(int argc, char** argv, char** const envp) {
 
   // Ensure FEXServer is setup before config options try to pull CONFIG_ROOTFS
   auto SelfPath = FEX::GetSelfPath();
-  if (!FEXServerClient::SetupClient(SelfPath.value_or(argv[0]))) {
-    LogMan::Msg::EFmt("FEXServerClient: Failure to setup client");
-    return -1;
-  }
+  // Without a server there is no rootfs overlay or shared code cache, which a container does not need
+  FEXServerClient::SetupClient(SelfPath.value_or(argv[0]));
 
   FEX_CONFIG_OPT(LDPath, ROOTFS);
   FEX_CONFIG_OPT(Environment, ENV);

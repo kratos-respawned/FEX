@@ -277,10 +277,9 @@ int StartServer(std::string_view InterpreterPath, int watch_fd) {
   }
 
   fextl::string FEXServerPath = fextl::fmt::format("{}/FEXServer", InterpreterDir);
-  // Check if a local FEXServer next to FEX exists
-  // If it does then it takes priority over the installed one
+  // Inside a container FEX's own folder is out of reach, and so is any FEXServer it could start
   if (!FHU::Filesystem::Exists(FEXServerPath)) {
-    FEXServerPath = "FEXServer";
+    return -1;
   }
 
   // Set-up our SIGCHLD handler to ignore the signal.
