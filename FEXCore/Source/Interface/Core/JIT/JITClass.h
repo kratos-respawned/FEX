@@ -97,6 +97,7 @@ private:
   CPUBackend::CompiledCode CodeData {};
 
   fextl::vector<ARMEmitter::BiDirectionalLabel> JumpTargets;
+  fextl::vector<bool> LoopHeads;
 
   ARMEmitter::BiDirectionalLabel* JumpTarget(IR::OrderedNodeWrapper Node) {
     auto Block = IR->GetOp<IR::IROp_CodeBlock>(Node);

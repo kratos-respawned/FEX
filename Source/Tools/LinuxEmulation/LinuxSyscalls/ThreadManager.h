@@ -83,6 +83,12 @@ struct ThreadStateObject : public FEXCore::Allocator::FEXAllocOperators {
     // Queue of thread local signal frames that have been deferred.
     // Async signals aren't guaranteed to be delivered in any particular order, but FEX treats them as FILO.
     fextl::vector<DeferredSignalState> DeferredSignalFrames;
+
+    // Set while a deferred signal is handed to the guest from an interrupt check
+    bool AtInterruptCheck {};
+
+    // Host stack pointer of the innermost dispatcher loop, zero while no guest signal handler runs
+    uint64_t DispatcherStack {};
   } SignalInfo {};
 
   // Seccomp thread specific data.
