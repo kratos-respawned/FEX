@@ -58,6 +58,7 @@ public:
   CPUBackend::CompiledCode LoadCachedCode(std::span<const uint8_t> HostBytes) override;
 
   void ClearCache() override;
+  void MoveToLatestCodeBuffer() override;
 
   void ClearRelocations() override {
     Relocations.clear();

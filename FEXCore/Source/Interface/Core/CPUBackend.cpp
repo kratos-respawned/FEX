@@ -338,6 +338,10 @@ namespace CPU {
     return nullptr;
   }
 
+  bool CPUBackend::HasLatestCodeBuffer() const {
+    return CurrentCodeBuffer == SharedCodeBuffers.GetLatest();
+  }
+
   bool CPUBackend::IsAddressInCodeBuffer(uintptr_t Address) const {
     const auto CheckCodeBuffer = [](const CodeBuffer& Buffer, uintptr_t Address) {
       const auto BufferPtr = reinterpret_cast<uintptr_t>(Buffer.GetBufferBase());

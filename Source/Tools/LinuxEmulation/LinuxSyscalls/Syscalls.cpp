@@ -909,6 +909,9 @@ void SyscallHandler::HandleSyscall(FEXCore::Core::CpuStateFrame* Frame) {
   // Skip past the `syscall` or `int 0x80` instruction. Both of which are 2-bytes.
   auto Thread = FEX::HLE::ThreadManager::GetStateObjectFromCPUState(Frame);
   Thread->Thread->CurrentFrame->State.rip += 2;
+
+  // The thread returns through the dispatcher, so it need not keep a replaced code buffer and its memory alive
+  CTX->MoveToLatestCodeBuffer(Thread->Thread);
 }
 
 #ifdef DEBUG_STRACE
