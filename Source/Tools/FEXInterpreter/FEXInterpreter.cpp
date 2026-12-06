@@ -389,7 +389,26 @@ static int StealFEXFDFromEnv(const char* Env) {
   return FEXFD;
 }
 
+// Tug registers FEX for every x86 program in the VM, and tug-runc mounts QEMU here in a container set to
+// run them under QEMU instead. binfmt_misc with the P flag passes the program's path, then its own argv;
+// QEMU, built for binfmt_misc with P, takes its arguments in that same order.
+static void HandOverToQEMU(char** argv, char** const envp) {
+  constexpr const char* QEMU = "/dev/tug-x86/qemu-x86_64";
+  const int ProgramFD = getauxval(AT_EXECFD);
+  if (ProgramFD == 0 || argv[1] == nullptr || access(QEMU, X_OK) != 0) {
+    return;
+  }
+  unsigned char Class = 0;
+  if (pread(ProgramFD, &Class, 1, EI_CLASS) != 1 || Class != ELFCLASS64) {
+    return;
+  }
+  close(ProgramFD);
+  argv[0] = const_cast<char*>(QEMU);
+  execve(QEMU, argv, envp);
+}
+
 int main(int argc, char** argv, char** const envp) {
+  HandOverToQEMU(argv, envp);
   auto SBRKPointer = FEX::SBRKAllocations::DisableSBRKAllocations();
   FEXCore::Allocator::GLIBCScopedFault GLIBFaultScope;
 
