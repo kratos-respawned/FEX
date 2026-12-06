@@ -131,6 +131,14 @@ int32_t Decoder::CheckRangeExecutable(uint64_t Address, uint64_t Size) {
   return Size;
 }
 
+void Decoder::AddCodePage(uint64_t Page) {
+  CurrentCodePage = Page;
+  if (BlockInfo.CodePages.insert(Page).second) {
+    // Protected before its first byte is read: a write between the read and the protection would go unseen
+    CTX->SyscallHandler->MarkGuestExecutableRange(Thread, Page, FEXCore::Utils::FEX_PAGE_SIZE);
+  }
+}
+
 uint8_t Decoder::ReadByte() {
   std::optional<uint8_t> Byte = PeekByte(0);
   if (!Byte || InstructionSize == MAX_INST_SIZE) {
@@ -1633,13 +1641,11 @@ void Decoder::DecodeLoop(const uint8_t* _InstStream, uint64_t GuestSizePause) {
       }
 
       if (OpMinPage != CurrentCodePage) {
-        CurrentCodePage = OpMinPage;
-        BlockInfo.CodePages.insert(CurrentCodePage);
+        AddCodePage(OpMinPage);
       }
 
       if (OpMaxPage != CurrentCodePage) {
-        CurrentCodePage = OpMaxPage;
-        BlockInfo.CodePages.insert(CurrentCodePage);
+        AddCodePage(OpMaxPage);
       }
 
       LastFieldReadSize = 0;
@@ -1825,9 +1831,8 @@ void Decoder::SetupDecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState*
   // Entry is a jump target
   BlocksToDecode = {PC};
 
-  CurrentCodePage = PC & FEXCore::Utils::FEX_PAGE_MASK;
-
-  BlockInfo.CodePages = {CurrentCodePage};
+  BlockInfo.CodePages.clear();
+  AddCodePage(PC & FEXCore::Utils::FEX_PAGE_MASK);
 
   EntryBlock = true;
   FinalInstruction = false;
