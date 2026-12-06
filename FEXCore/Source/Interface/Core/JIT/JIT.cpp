@@ -543,9 +543,11 @@ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEX
   uintptr_t HostCode {};
   auto GuestRip = Record->GuestRIP;
 
+  // A signal held back while linking is delivered from this state when the linker returns
+  Frame->State.rip = GuestRip;
+
   if (TFSet) {
     // If TF is set, the cache must be skipped as different code needs to be generated.
-    Frame->State.rip = GuestRip;
     return Frame->Pointers.DispatcherLoopTop;
   } else {
     {
@@ -777,8 +779,7 @@ void Arm64JITCore::EmitTFCheck() {
 
 void Arm64JITCore::EmitSuspendInterruptCheck() {
   if (CTX->Config.NeedsPendingInterruptFaultCheck) {
-    // Trigger a fault if there are any pending interrupts
-    // Used only for gdbserver at the moment
+    // Trigger a fault if there are any pending interrupts: deferred guest signals, and gdbserver's
     constexpr size_t InterruptPageOffset =
       offsetof(FEXCore::Core::InternalThreadState, InterruptFaultPage) - offsetof(FEXCore::Core::InternalThreadState, BaseFrameState);
     if constexpr (InterruptPageOffset <= 32760) {
@@ -821,8 +822,6 @@ void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool C
       sub(ARMEmitter::Size::i64Bit, ARMEmitter::XReg::rsp, ARMEmitter::XReg::rsp, TMP1, ARMEmitter::ExtendedType::LSL_64, 0);
     }
   }
-
-  EmitSuspendInterruptCheck();
 }
 
 
@@ -939,6 +938,33 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
   PendingTargetLabel = nullptr;
   PendingCallReturnTargetLabel = nullptr;
 
+  // Every loop passes through a block that it enters from itself or from a block emitted after it
+  LoopHeads.assign(IR->GetHeader()->BlockCount, false);
+  {
+    fextl::vector<bool> Emitted(LoopHeads.size());
+    const auto MarkIfEmitted = [&](IR::OrderedNodeWrapper Block) {
+      const auto ID = IR->GetOp<IR::IROp_CodeBlock>(Block)->ID;
+      if (Emitted[ID]) {
+        LoopHeads[ID] = true;
+      }
+    };
+    for (auto [BlockNode, BlockHeader] : IR->GetBlocks()) {
+      auto BlockIROp = BlockHeader->C<FEXCore::IR::IROp_CodeBlock>();
+      Emitted[BlockIROp->ID] = true;
+
+      auto Exit = IR->at(BlockIROp->Last);
+      --Exit;
+      auto [ExitNode, ExitOp] = Exit();
+      if (ExitOp->Op == IR::OP_CONDJUMP) {
+        auto Op = ExitOp->C<IR::IROp_CondJump>();
+        MarkIfEmitted(Op->TrueBlock);
+        MarkIfEmitted(Op->FalseBlock);
+      } else if (ExitOp->Op == IR::OP_JUMP) {
+        MarkIfEmitted(ExitOp->C<IR::IROp_Jump>()->TargetBlock);
+      }
+    }
+  }
+
   for (auto [BlockNode, BlockHeader] : IR->GetBlocks()) {
     auto BlockIROp = BlockHeader->CW<FEXCore::IR::IROp_CodeBlock>();
 #if defined(ASSERTIONS_ENABLED) && ASSERTIONS_ENABLED
@@ -952,9 +978,6 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
 
       // if there's a pending branch, and it is not fall-through
       if (PendingTargetLabel && PendingTargetLabel != Target) {
-        if (PendingTargetLabel->Backward.Location) {
-          EmitSuspendInterruptCheck();
-        }
         b_OrRestart(PendingTargetLabel);
         PendingTargetLabel = nullptr;
       }
@@ -987,6 +1010,15 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
       PendingTargetLabel = nullptr;
 
       BindOrRestart(Target);
+
+      // The guest state is complete where a guest block starts
+      const bool StartsGuestLoop = BlockIROp->GuestEntryOffset != 0 && LoopHeads[BlockIROp->ID];
+      if (BlockIROp->EntryPoint || StartsGuestLoop) {
+        if (!BlockIROp->EntryPoint) {
+          DebugData->GuestOpcodes.push_back({BlockIROp->GuestEntryOffset, GetCursorAddress<uint8_t*>() - CodeData.BlockBegin});
+        }
+        EmitSuspendInterruptCheck();
+      }
     }
 
     for (auto [CodeNode, IROp] : IR->GetCode(BlockNode)) {
@@ -1008,9 +1040,6 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
 
   // Make sure last branch is generated. It certainly can't be eliminated here.
   if (PendingTargetLabel) {
-    if (PendingTargetLabel->Backward.Location) {
-      EmitSuspendInterruptCheck();
-    }
     b_OrRestart(PendingTargetLabel);
   }
   PendingTargetLabel = nullptr;

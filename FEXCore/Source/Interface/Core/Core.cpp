@@ -364,10 +364,10 @@ bool ContextImpl::InitCore() {
   // Set up the SignalDelegator config since core is initialized.
   SignalDelegation->SetConfig(Dispatcher->MakeSignalDelegatorConfig());
 
-  if (Config.GdbServer) {
-    // If gdbserver is enabled then this needs to be enabled.
-    Config.NeedsPendingInterruptFaultCheck = true;
-  }
+#ifndef _WIN32
+  // Asynchronous guest signals are held back until translated code reaches one of these checks
+  Config.NeedsPendingInterruptFaultCheck = true;
+#endif
 
   if constexpr (BLOCK_DEBUGGING) {
     // If the developer wants to do any single-stepping points or watch points.

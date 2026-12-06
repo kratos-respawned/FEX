@@ -20,6 +20,8 @@ namespace FEX::ArchHelpers::Context {
 
 enum ContextFlags : uint32_t {
   CONTEXT_FLAG_INJIT = (1U << 0),
+  // Delivered where the frame holds the whole guest state, so sigreturn resumes from the frame
+  CONTEXT_FLAG_GUEST_BOUNDARY = (1U << 1),
 };
 
 #if defined(ASSERTIONS_ENABLED) && ASSERTIONS_ENABLED
@@ -39,6 +41,8 @@ struct X86ContextBackup {
   uint64_t GPRs[23];
   FEXCore::x86_64::_libc_fpstate FPRState;
   uint64_t sa_mask;
+  // Host stack pointer of the dispatcher loop the interrupted code ran under, zero for the thread's first
+  uint64_t DispatcherStack;
   uint16_t InSyscallInfo;
   bool FaultToTopAndGeneratedException;
 
@@ -66,6 +70,8 @@ struct ArmContextBackup {
   uint32_t FPCR;
   __uint128_t FPRs[32];
   uint64_t sa_mask;
+  // Host stack pointer of the dispatcher loop the interrupted code ran under, zero for the thread's first
+  uint64_t DispatcherStack;
   uint16_t InSyscallInfo;
   bool FaultToTopAndGeneratedException;
 
