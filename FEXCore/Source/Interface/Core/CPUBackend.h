@@ -126,6 +126,11 @@ namespace CPU {
 
     virtual void ClearCache() {}
 
+    // Moves the thread to the newest code buffer, so that an older one it no longer runs in can be freed.
+    virtual void MoveToLatestCodeBuffer() {}
+
+    bool HasLatestCodeBuffer() const;
+
     /**
      * @brief Clear any relocations after JIT compiling
      */
