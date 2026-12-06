@@ -196,6 +196,27 @@ void SyscallHandler::MarkGuestExecutableRange(FEXCore::Core::InternalThreadState
   }
 }
 
+void SyscallHandler::ProtectWritableMirrors(uint64_t Start, uint64_t Length) {
+  if (SMCChecks != FEXCore::Config::CONFIG_SMC_MTRACK) {
+    return;
+  }
+
+  for (auto Mapping = VMATracking.VMAs.lower_bound(Start); Mapping != VMATracking.VMAs.end() && Mapping->first < Start + Length; ++Mapping) {
+    const auto& Entry = Mapping->second;
+    if (!Entry.Flags.Shared || !Entry.Prot.Writable || !Entry.Resource) {
+      continue;
+    }
+
+    for (auto Mirror = Entry.Resource->FirstVMA; Mirror; Mirror = Mirror->ResourceNextVMA) {
+      if (Mirror->Prot.Executable && Mirror->Offset < Entry.Offset + Entry.Length && Entry.Offset < Mirror->Offset + Mirror->Length) {
+        // The first write faults, and the fault handler drops the code translated from the executable mapping
+        mprotect(reinterpret_cast<void*>(Entry.Base), Entry.Length, PROT_READ);
+        break;
+      }
+    }
+  }
+}
+
 void SyscallHandler::InvalidateGuestCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) {
   InvalidateCodeRangeIfNecessary(Thread, Start, Length, false);
 }
@@ -334,6 +355,7 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
     }
 
     LateMetadata = TrackMmap(Thread, Result, length, prot, flags, fd, offset, CachedSection);
+    ProtectWritableMirrors(Result, Size);
     PendingResourceDeletion = VMATracking.HasPendingResourceDeletions();
   }
 
@@ -479,6 +501,7 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
     }
 
     TrackMprotect(Thread, addr, len, prot);
+    ProtectWritableMirrors(reinterpret_cast<uint64_t>(addr), len);
   }
 
   InvalidateCodeRangeIfNecessary(Thread, reinterpret_cast<uint64_t>(addr), len, false);
